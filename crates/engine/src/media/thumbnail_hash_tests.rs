@@ -8,7 +8,7 @@ fn session() -> crate::Session {
 }
 
 #[test]
-fn remaining_shading_requires_a_rendered_thumbnail_even_at_import_defaults() {
+fn remaining_shading_keeps_the_camera_jpeg_out_of_the_zoomed_loupe_but_not_the_grid() {
     let mut s = crate::Session::new();
     s.media.preview_loader = Some(Arc::new(|_, _| Some(Rgba8 { width: 2, height: 2, data: vec![[0; 4]; 4] })));
     let mut raw = Photo::new(PhotoId(1), Source::File { path: "a.arw".into() }, "a.arw", "ARW", 8640, 5760, "");
@@ -18,10 +18,11 @@ fn remaining_shading_requires_a_rendered_thumbnail_even_at_import_defaults() {
     raw.develop = Arc::new(raw.camera_defaults());
     assert!(crate::import::has_import_look(&raw));
     assert!(raw.develop.optics.lens_profile);
-    assert!(!s.embedded_thumb_is_final(&raw));
+    assert!(!s.embedded_full_is_final(&raw));
+    assert!(s.embedded_thumb_is_final(&raw), "a thumbnail is not worth reading the whole raw");
     raw.embedded_lens = None;
     raw.develop = Arc::new(raw.camera_defaults());
-    assert!(s.embedded_thumb_is_final(&raw), "ordinary unedited RAWs retain the fast camera-JPEG thumbnail");
+    assert!(s.embedded_thumb_is_final(&raw) && s.embedded_full_is_final(&raw), "ordinary unedited RAWs retain the fast camera JPEG");
 }
 /// PERF-CULL: an unedited raw's camera JPEG is read once for the loupe and kept in memory for a
 /// step back; the full-size one (zoomed in) is made at the size asked for and kept nowhere; an

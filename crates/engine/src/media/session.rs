@@ -626,14 +626,22 @@ impl crate::Session {
     /// Only unedited raws answer `true`: any edit must be rendered, and `has_import_look` is what
     /// says the photo still looks the way it did at import. A photo the user edits re-renders
     /// through the ordinary path, because its thumbnail key (settings hash) changes.
+    ///
+    /// So does a Sony raw whose file leaves some shading to correct, which its camera JPEG still has: slightly darker
+    /// corners in a thumbnail are not worth reading 70 MB a photo. A render that is made anyway (the preview build, an
+    /// edit) is cached and replaces it, and the zoomed loupe never shows it ([`Self::embedded_full_is_final`]).
     pub fn embedded_thumb_is_final(&self, p: &Photo) -> bool {
-        // Sony's remaining optical shading is absent from the camera JPEG even at import defaults.
-        // It can stand in while loading, but the grid must finish with the corrected render.
+        self.embedded_of(p).is_some()
+    }
+
+    /// Whether the zoomed loupe can show `p`'s full-size camera JPEG for its own render: as for a thumbnail, but not
+    /// where Sony's remaining optical shading is corrected, which that JPEG lacks even at import defaults.
+    pub fn embedded_full_is_final(&self, p: &Photo) -> bool {
         let remaining_shading = p.embedded_lens.as_ref().is_some_and(|l| l.vignette_render_only)
             && p.develop.optics.lens_profile
             && p.develop.section_enabled("optics")
             && p.develop.optics.profile_vignetting > 0.0;
-        !remaining_shading && self.embedded_of(p).is_some()
+        !remaining_shading && self.embedded_thumb_is_final(p)
     }
 
     /// The camera's embedded preview of a raw file, for the face scan. Faces are read from the unedited picture, so the
