@@ -263,7 +263,7 @@ impl PreviewBuild {
         #[cfg(not(target_arch = "wasm32"))]
         if self.background {
             return match self.pool(light.load(Ordering::Relaxed)) {
-                Ok(pool) => pool.install(render),
+                Ok(pool) => pool.install(|| crate::read_turn::unhurried(render)),
                 Err(e) => {
                     *self.error.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
                     None

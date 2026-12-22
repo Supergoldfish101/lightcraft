@@ -369,7 +369,7 @@ fn scan_pool(pace: Pace) -> Option<&'static rayon::ThreadPool> {
 /// instead limited by how many photos run at once ([`memory_workers`]); its decodes count as interactive ones at the gate,
 /// which never wait.
 fn process_in_background(prepared: Prepared, embedder: &Embedder, pace: Pace) -> Done {
-    let work = || process(prepared, embedder);
+    let work = || crate::read_turn::unhurried(|| process(prepared, embedder));
     match scan_pool(pace) {
         Some(pool) => pool.install(work),
         None => work(),

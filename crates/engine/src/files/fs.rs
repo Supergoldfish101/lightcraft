@@ -63,7 +63,7 @@ pub fn fs_pair_loader() -> PairLoader {
         let weight = len * if max_edge <= crate::media::SourceLevel::Thumb.max_edge() { 4 } else { 10 };
         let gate = crate::memory::work_gate();
         let _permit = if crate::memory::is_background() { gate.acquire(weight) } else { gate.acquire_urgent(weight) };
-        let bytes = crate::read_file::read_regular(path, crate::read_file::MAX_MEDIA_BYTES).map_err(|e| format!("{path}: {e}"))?;
+        let bytes = read_photo(path)?;
         let r = load_vec_pair(bytes, max_edge, spec, with);
         crate::memory::release();
         r
@@ -87,7 +87,8 @@ pub fn fs_hooks() -> (FileLoader, FileProbe) {
         let meta = file.metadata().ok();
         let len = meta.as_ref().map_or(0, |m| usize::try_from(m.len()).unwrap_or(usize::MAX));
         let _permit = crate::memory::work_gate().acquire(len);
-        let bytes = crate::read_file::read_open(file, crate::read_file::MAX_MEDIA_BYTES).map_err(|e| format!("{path}: {e}"))?;
+        let read = || crate::read_file::read_in_turn(file, crate::read_file::MAX_MEDIA_BYTES);
+        let bytes = crate::read_turn::unhurried(read).map_err(|e| format!("{path}: {e}"))?;
         let mut info = probe_bytes(path, &bytes)?;
         info.file_modified = meta.as_ref().and_then(modified_iso);
         Ok(info)
@@ -106,11 +107,18 @@ fn fs_load<T>(path: &str, max_edge: usize, load: impl FnOnce(Vec<u8>) -> Result<
     let weight = len.saturating_mul(if max_edge <= crate::media::SourceLevel::Thumb.max_edge() { 3 } else { 6 });
     let gate = crate::memory::work_gate();
     let _permit = if crate::memory::is_background() { gate.acquire(weight) } else { gate.acquire_urgent(weight) };
-    let bytes = crate::read_file::read_regular(path, crate::read_file::MAX_MEDIA_BYTES).map_err(|e| format!("{path}: {e}"))?;
+    let bytes = read_photo(path)?;
     let r = load(bytes);
     // the file, the samples and the intermediate images are gone: give their pages back
     crate::memory::release();
     r
+}
+
+/// The whole photo at `path`, in turn with the app's other photo reads.
+pub(super) fn read_photo(path: &str) -> Result<Vec<u8>, String> {
+    crate::read_file::open_for_read(path)
+        .and_then(|file| crate::read_file::read_in_turn(file, crate::read_file::MAX_MEDIA_BYTES))
+        .map_err(|e| format!("{path}: {e}"))
 }
 
 /// The modification time in `meta` as ISO 8601 (see [`ProbeInfo::file_modified`]); `None` when the

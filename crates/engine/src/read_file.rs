@@ -68,6 +68,20 @@ pub(crate) fn read_regular(path: impl AsRef<Path>, max: u64) -> io::Result<Vec<u
 
 /// The whole of an already opened regular file, at most `max` bytes.
 pub(crate) fn read_open(file: std::fs::File, max: u64) -> io::Result<Vec<u8>> {
+    read_through(file, max, |file| file)
+}
+
+/// [`read_open`] of a photo, in turn with the app's other photo reads ([`crate::read_turn`]).
+pub(crate) fn read_in_turn(file: std::fs::File, max: u64) -> io::Result<Vec<u8>> {
+    let turns = crate::read_turn::turns();
+    if crate::read_turn::gives_way() {
+        return read_through(file, max, |file| crate::read_turn::GivingWay::new(file, turns));
+    }
+    let _turn = turns.urgent();
+    read_open(file, max)
+}
+
+fn read_through<R: Read>(file: std::fs::File, max: u64, through: impl FnOnce(std::fs::File) -> R) -> io::Result<Vec<u8>> {
     let meta = file.metadata()?;
     if !meta.is_file() {
         return Err(not_regular());
@@ -76,7 +90,7 @@ pub(crate) fn read_open(file: std::fs::File, max: u64) -> io::Result<Vec<u8>> {
         return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{} bytes is more than the {max} allowed", meta.len())));
     }
     let mut bytes = buffer_for(meta.len())?;
-    file.take(max.saturating_add(1)).read_to_end(&mut bytes)?;
+    through(file).take(max.saturating_add(1)).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > max {
         return Err(io::Error::new(io::ErrorKind::InvalidData, format!("more than the {max} bytes allowed")));
     }
