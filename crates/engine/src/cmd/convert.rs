@@ -1275,6 +1275,7 @@ mod tests {
             vignette: None,
             stages: Default::default(),
             source: Default::default(),
+            ..Default::default()
         }
     }
     fn old_rw2() -> lightcraft_catalog::Photo {
