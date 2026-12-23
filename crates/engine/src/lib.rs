@@ -86,6 +86,8 @@ pub mod print_color;
 pub mod print_pdf;
 pub mod profile_refs;
 pub mod proof;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod read_ahead;
 pub(crate) mod read_file;
 pub(crate) mod read_turn;
 pub mod relocate;

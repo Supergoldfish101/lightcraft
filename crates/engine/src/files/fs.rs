@@ -117,8 +117,17 @@ fn fs_load<T>(path: &str, max_edge: usize, load: impl FnOnce(Vec<u8>) -> Result<
     r
 }
 
-/// The whole photo at `path`, in turn with the app's other photo reads.
+/// The whole photo at `path`: the bytes read ahead for this decode ([`crate::read_ahead`]), else read now.
 pub(super) fn read_photo(path: &str) -> Result<Vec<u8>, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(read) = crate::read_ahead::take(path) {
+        return read;
+    }
+    read_photo_file(path)
+}
+
+/// The whole photo at `path`, in turn with the app's other photo reads.
+pub(crate) fn read_photo_file(path: &str) -> Result<Vec<u8>, String> {
     crate::read_file::open_for_read(path)
         .and_then(|file| crate::read_file::read_in_turn(file, crate::read_file::MAX_MEDIA_BYTES))
         .map_err(|e| format!("{path}: {e}"))

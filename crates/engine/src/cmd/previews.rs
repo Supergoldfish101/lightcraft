@@ -258,10 +258,23 @@ impl PreviewBuild {
     /// Only the render belongs on the pool. Queue, foreground and shared-photo waits stay on
     /// the lane. As in the face scan, decodes count at the memory gate but must never wait there:
     /// a worker doing nested parallel work may pick up a second job while holding a permit.
+    /// The photo's file is read on the lane too, so no worker waits for a slow drive.
     fn render(&self, jobs: Vec<RenderJob>, force: bool, light: &AtomicBool) -> Option<bool> {
-        let render = || run_photo_cancellable(jobs, Some(self), force);
         #[cfg(not(target_arch = "wasm32"))]
         if self.background {
+            let file = jobs.iter().find_map(|j| match &j.source {
+                crate::media::SourceRef::File { path, .. } => Some(path.clone()),
+                _ => None,
+            });
+            let ahead = match file {
+                Some(path) => Some(crate::read_ahead::ReadAhead::read(&path, &self.cancel)?),
+                None => None,
+            };
+            // The user may have moved to another photo while this one was read.
+            if crate::prep::wait_for_foreground(&self.cancel) {
+                return None;
+            }
+            let render = || crate::read_ahead::with(ahead, || run_photo_cancellable(jobs, Some(self), force));
             return match self.pool(light.load(Ordering::Relaxed)) {
                 Ok(pool) => pool.install(|| crate::read_turn::unhurried(render)),
                 Err(e) => {
@@ -272,7 +285,7 @@ impl PreviewBuild {
         }
         #[cfg(target_arch = "wasm32")]
         let _ = light;
-        render()
+        run_photo_cancellable(jobs, Some(self), force)
     }
 }
 
@@ -1805,7 +1818,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Build Previews",
             [],
             None,
-            "{size?: standard (2048 px minimum, rounded up in 512 px steps to fit the loupe up to 8192 px, or an explicit `edge` of 256–8192 px) | full (1:1), ids?, wait?: bool, force?: bool, from?: id, backward?: bool, background?: bool, row?: bool, queue?: bool} — render the grid thumbnail and loupe view of the selected photos (when more than one is selected; else all in view) into the preview cache (memory and disk), in the background unless `wait`. Photos whose previews are there already (big enough) are skipped unless `force`; the photos nearest `from` go first. `background`: the background preparation's build (two lanes, waits while the photo on screen renders; a build asked for replaces it). `row: false`: no row of its own in the activity stack (the caller's row shows it) → {total, done, failed, skipped, shared, running}. One build runs at a time (this, or Build / Discard Smart Previews in the background; the background preparation gives way to a build asked for): while one runs another is refused, or with queue waits in line for it and starts by itself when the builds ahead of it end → {queued: its activity id, place: 1 = next}. It builds the photos chosen when it was asked; activity.list shows it waiting, activity.cancel takes it out of the line. Not with wait while one runs",
+            "{size?: standard (2048 px minimum, rounded up in 512 px steps to fit the loupe up to 8192 px, or an explicit `edge` of 256–8192 px) | full (1:1), ids?, wait?: bool, force?: bool, from?: id, backward?: bool, background?: bool, row?: bool, queue?: bool} — render the grid thumbnail and loupe view of the selected photos (when more than one is selected; else all in view) into the preview cache (memory and disk), in the background unless `wait`. Photos whose previews are there already (big enough) are skipped unless `force`; the photos nearest `from` go first. `background`: the background preparation's build (up to three lanes, waits while the photo on screen renders; a build asked for replaces it). `row: false`: no row of its own in the activity stack (the caller's row shows it) → {total, done, failed, skipped, shared, running}. One build runs at a time (this, or Build / Discard Smart Previews in the background; the background preparation gives way to a build asked for): while one runs another is refused, or with queue waits in line for it and starts by itself when the builds ahead of it end → {queued: its activity id, place: 1 = next}. It builds the photos chosen when it was asked; activity.list shows it waiting, activity.cancel takes it out of the line. Not with wait while one runs",
             always,
             build
         ),

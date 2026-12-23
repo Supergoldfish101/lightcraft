@@ -69,7 +69,8 @@ fn ids_json(ids: &[PhotoId]) -> Vec<u64> {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn background_preview_decodes_leave_the_interactive_pool_free() {
-    let (mut s, root, ids) = library("prep-pool", 3);
+    // more photos than the build has lanes: some are still in the queue after the first decode
+    let (mut s, root, ids) = library("prep-pool", 3 * crate::prep::background_lanes());
     let interactive = rayon::broadcast(|_| std::thread::current().id());
     let (tx, rx) = std::sync::mpsc::channel();
     s.prep.set_light(true);
@@ -99,6 +100,24 @@ fn background_preview_decodes_leave_the_interactive_pool_free() {
         assert!(!interactive.contains(&a) && !interactive.contains(&b), "a preview occupied the interactive pool");
         assert!(!waits, "a nested decode on a pool worker must never wait for memory");
     }
+}
+
+/// On a network share a worker that reads renders nothing meanwhile: the build has each file read before its render
+/// takes a worker, so a render no longer needs the drive.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_background_render_finds_its_file_already_read() {
+    let (mut s, root, ids) = library("prep-read-ahead", 5);
+    let load = s.media.file_loader.take().unwrap();
+    s.media.reduced_loader = None;
+    s.media.file_loader = Some(std::sync::Arc::new(move |path, edge, with| {
+        std::fs::remove_file(path).unwrap();
+        load(path, edge, with)
+    }));
+    let r = s.execute("library.buildPreviews", &json!({"ids": ids_json(&ids), "background": true, "wait": true})).unwrap();
+    drop(s);
+    std::fs::remove_dir_all(root).unwrap();
+    assert_eq!((&r["done"], &r["failed"]), (&json!(ids.len()), &json!(0)), "{r}");
 }
 
 /// FredApps on #3077: building previews (asked for, and the background preparation while culling)

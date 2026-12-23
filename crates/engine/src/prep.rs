@@ -13,8 +13,9 @@
 //! and a library can keep its own (its `prefs.json`): a timelapse library prepares nothing while a
 //! wedding library prepares everything.
 //!
-//! The whole-view build is the preview build ([`crate::cmd::previews`]) in its background form: up to two
-//! lanes sharing a bounded pool, waiting while the photo on screen is being made ([`foreground`]), nearest photos to the
+//! The whole-view build is the preview build ([`crate::cmd::previews`]) in its background form: up to three
+//! lanes sharing a bounded pool, each reading its photo before the render takes a worker ([`crate::read_ahead`]),
+//! waiting while the photo on screen is being made ([`foreground`]), nearest photos to the
 //! user first and re-aimed as they move ([`crate::cmd::previews::PreviewBuild::focus_on`]), photos
 //! with previews skipped, one row in the activity stack that can be cancelled. It starts once the
 //! user is culling (a few photos stepped through in the loupe), never just because a library was
@@ -544,13 +545,14 @@ pub(crate) fn wait_for_foreground_until(stopping: impl Fn() -> bool) -> bool {
     stopping()
 }
 
-/// Photos the background build holds at once. Both lanes share the same render threads.
+/// Photos the background build holds at once: one is read while the others render. All lanes share the same render
+/// threads.
 pub fn background_lanes() -> usize {
     let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
-    if cores >= 8 { 2 } else { 1 }
+    if cores >= 8 { 3 } else { 1 }
 }
 
-/// One worker while the user is busy, half the machine at rest. The lanes and sessions share
+/// A quarter of the machine while the user is busy, half of it at rest. The lanes and sessions share
 /// each pool. Only hold the lock while getting the pool, and retry a failed start on a later build.
 #[cfg(all(not(test), not(target_arch = "wasm32")))]
 pub(crate) fn render_pool(light: bool) -> Result<Arc<rayon::ThreadPool>, String> {
@@ -567,15 +569,15 @@ pub(crate) fn render_pool(light: bool) -> Result<Arc<rayon::ThreadPool>, String>
     Ok(pool)
 }
 
-/// A new pool of the size the process-wide one has: one worker while the user is busy, else half the machine.
+/// A new pool of the size the process-wide one has: a quarter of the machine while the user is busy, else half of it.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn new_render_pool(light: bool) -> Result<Arc<rayon::ThreadPool>, String> {
     let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
-    let threads = if light { 1 } else { (cores / 2).clamp(1, 32) };
+    let threads = (cores / if light { 4 } else { 2 }).clamp(1, 32);
     // (tests: every build has pools of its own, and many builds run at once: a few workers each show
     // that the pace changes, as a wide pool per build would only make them crowd each other out)
     #[cfg(test)]
-    let threads = threads.min(4);
+    let threads = threads.min(if light { 2 } else { 4 });
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .thread_name(move |i| format!("lc-previews-{threads}-{i}"))
