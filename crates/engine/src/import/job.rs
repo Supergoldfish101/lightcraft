@@ -54,6 +54,9 @@ pub struct ImportJob {
     restore_sources: HashMap<PhotoId, RestoreSource>,
     restore_index: Option<std::sync::Arc<RestorePaths>>,
     pub(super) probe: Option<crate::media::FileProbe>,
+    /// Whether browsing describes files by their headers ([`crate::media::MediaCache::header_probe`]), so that a browsed
+    /// record without a content hash is one whose content was never read.
+    read_by_headers: bool,
     file_bytes: Option<crate::merge::ByteReader>,
     /// Probes from a preceding scan (not read again).
     pub(super) cache: HashMap<String, ProbeInfo>,
@@ -943,6 +946,8 @@ impl ImportJob {
         let fresh = opts.on_deleted == OnDeleted::Fresh;
         let auto_reader = super::auto_read::AutoReader::new(s, &opts);
         let scan_reader = super::negative_read::ScanReader::new(s, &opts);
+        // browsing a folder adds no file to the library: its headers say all that is shown
+        let probe = s.media.header_probe().filter(|_| opts.local).or_else(|| s.media.file_probe.clone());
         Ok(ImportJob {
             seq: Some(opts.rename_start.max(1)),
             opts,
@@ -957,7 +962,8 @@ impl ImportJob {
             by_hash: HashMap::new(),
             restore_sources: HashMap::new(),
             restore_index: None,
-            probe: s.media.file_probe.clone(),
+            probe,
+            read_by_headers: s.media.header_probe().is_some(),
             file_bytes: s.media.file_bytes.clone(),
             cache: std::mem::take(&mut s.import_probes),
             naming: s.xmp.naming,
@@ -1089,6 +1095,10 @@ impl ImportJob {
     ) -> (Vec<String>, HashMap<String, PhotoId>) {
         use std::sync::atomic::Ordering::Relaxed;
         let local = self.opts.local;
+        if !local {
+            // what the review read of a file's headers doesn't say whether the library has its content
+            self.cache.retain(|_, info| info.header_hash.is_none());
+        }
         let is_browsed = |f: &String| !local && matches!(self.by_path.get(f.as_str()), Some((_, true, _)));
         let browsed: Vec<(&str, u64)> =
             files.iter().filter(|f| is_browsed(f)).map(|f| (f.as_str(), self.local_files.get(f.as_str()).map_or(0, |(size, _)| *size))).collect();
@@ -1113,6 +1123,11 @@ impl ImportJob {
                         todo.push(f);
                     }
                     Some(BrowsedFile::Changed) => {
+                        changed.insert(f.clone(), id);
+                        todo.push(f);
+                    }
+                    // browsed by its headers: its content is read as it joins the library
+                    Some(BrowsedFile::Unchanged) | None if hash.is_none() && self.read_by_headers => {
                         changed.insert(f.clone(), id);
                         todo.push(f);
                     }

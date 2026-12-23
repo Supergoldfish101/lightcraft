@@ -210,6 +210,10 @@ pub fn content_key(p: &Photo) -> String {
     match (&p.content_hash, &p.source) {
         (Some(h), _) => h.clone(),
         (None, Source::Demo { scene }) => format!("demo:{scene}"),
+        // (browsed by its headers: uncompressed raws of one camera all have one size, and a card's names come round again)
+        (None, Source::File { path }) if p.local_baseline.is_some() => {
+            format!("file:{path}:{}:{}", p.file_size, p.captured.as_deref().unwrap_or_default())
+        }
         (None, Source::File { path }) => format!("file:{path}:{}", p.file_size),
     }
 }

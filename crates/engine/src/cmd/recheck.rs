@@ -32,10 +32,22 @@ pub fn stale(s: &mut Session, all: bool) -> Vec<Stale> {
         .catalog
         .photos()
         .filter(|p| p.library_file().is_some() || (all && p.local && !p.deleted && p.format.eq_ignore_ascii_case("orf")))
-        .filter(|p| p.preview_only_stale() || (all && (p.preview_only.is_some() || p.format.eq_ignore_ascii_case("orf"))))
+        .filter(|p| p.preview_only_stale() || unread(p) || (all && (p.preview_only.is_some() || p.format.eq_ignore_ascii_case("orf"))))
         .map(|p| p.id)
         .collect();
     plan(s, ids)
+}
+
+/// A photo that was browsed by its file's headers and then added to the library: its content hash, which finds
+/// duplicates and moved files, still has to be read. (Only browsing records a baseline: photos that lack a hash for
+/// another reason, such as a Lightroom catalog's offline ones, are not read for it.)
+pub(crate) fn unread(p: &lightcraft_catalog::Photo) -> bool {
+    p.library_file().is_some() && by_headers(p)
+}
+
+/// Whether a photo was browsed by its file's headers and nothing has read its content since.
+pub(crate) fn by_headers(p: &lightcraft_catalog::Photo) -> bool {
+    p.content_hash.is_none() && p.local_baseline.is_some()
 }
 
 /// Local skips imports for known files. Only check stale ORFs on the current listing,

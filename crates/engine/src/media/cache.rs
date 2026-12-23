@@ -66,6 +66,7 @@ impl Default for MediaCache {
             file_loader: None,
             reduced_loader: None,
             file_probe: None,
+            header_probe_of: None,
             preview_loader: None,
             online_only: crate::cloud_files::path_is_placeholder,
             file_bytes: None,
@@ -126,6 +127,14 @@ pub(crate) fn rendered_budget(share: usize) -> usize {
 }
 
 impl MediaCache {
+    /// Describes a file from its headers where its format allows ([`ProbeInfo::header_hash`]): for a folder that is
+    /// browsed, or reviewed before an import. `None` where only [`Self::file_probe`] can answer: nothing reads files,
+    /// or a host put a probe of its own there.
+    pub(crate) fn header_probe(&self) -> Option<super::FileProbe> {
+        let (headers, whole) = self.header_probe_of.as_ref()?;
+        self.file_probe.as_ref().filter(|p| std::sync::Arc::ptr_eq(p, whole)).map(|_| headers.clone())
+    }
+
     /// Keep rendered thumbnails on disk in `dir` as well. The cache this replaces is retired
     /// (its files stay): render jobs still holding it can't write through it any more, even
     /// into a directory a later clear emptied (`dir` may be the same one). `gate` is asked before

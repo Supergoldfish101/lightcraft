@@ -230,7 +230,9 @@ impl SyncInput {
         if !disk && (lightcraft_catalog::folders::is_disk_root(path) || crate::cmd::library::covers_other_disks(s, path, &ids)) {
             return Err(invalid(format!("{path} is a whole disk or holds disks: pass `disk: true` to synchronize it")));
         }
-        let (scan, _) = ScanInput::new(s, &[path.to_string()]);
+        let (mut scan, _) = ScanInput::new(s, &[path.to_string()]);
+        // moved photos are found by their content
+        scan.read_whole();
         let labels = scan.library();
         let detector_edits = ids.iter().filter_map(|id| s.detector_region_edits.get(id).map(|n| (*id, *n))).collect();
         let luts = s.lut_profiles.clone().into();

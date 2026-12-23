@@ -530,6 +530,10 @@ pub struct ProbeInfo {
     /// [`lightcraft_preview::hash_bytes`] of the whole file (as the native probe computes it),
     /// Import → Copy verifies each copy against it instead of reading the source again.
     pub content_hash: Option<String>,
+    /// Set by a probe that read only the file's headers ([`crate::media::MediaCache::header_probe`]), which has no
+    /// [`Self::content_hash`]: the hash of what it did read. Files of one size with different ones differ; files
+    /// with the same one can still differ in the rest.
+    pub header_hash: Option<String>,
     /// Lens corrections embedded in the file (DNG opcodes).
     pub embedded_lens: Option<lightcraft_develop::EmbeddedLens>,
     /// An Apple ProRAW carrying its local tone map (`ProfileGainTableMap`): its import turns Camera

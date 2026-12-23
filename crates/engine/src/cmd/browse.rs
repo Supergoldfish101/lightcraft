@@ -253,8 +253,10 @@ fn add_to_library(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(json!({"added": 0}));
     }
     let n = ids.len();
-    let ops = ids.into_iter().map(|id| Op::SetLocal { id, local: false }).collect();
+    let ops = ids.iter().map(|&id| Op::SetLocal { id, local: false }).collect();
     s.commit("Add to My Photos", Op::Batch { ops })?;
+    // (the app reads them in the background; the ones left are read when the library is next opened)
+    s.added_unread |= ids.iter().any(|id| s.catalog.photo(*id).is_some_and(|p| super::recheck::unread(p)));
     Ok(json!({"added": n}))
 }
 

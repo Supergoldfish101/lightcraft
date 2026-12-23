@@ -97,6 +97,8 @@ pub struct MediaCache {
     /// What grid thumbnails load files with (see [`ReducedLoader`]); `None`: [`Self::file_loader`].
     pub reduced_loader: Option<ReducedLoader>,
     pub file_probe: Option<FileProbe>,
+    /// See [`Self::header_probe`]: the probe, and the [`Self::file_probe`] it was installed with.
+    pub(crate) header_probe_of: Option<(FileProbe, FileProbe)>,
     pub preview_loader: Option<PreviewLoader>,
     /// Whether a file is online only in a cloud folder ([`crate::cloud_files::path_is_placeholder`]; tests swap it):
     /// grid thumbnails then come only from the thumbnail cache ([`RenderJob::cache_only`]).

@@ -17,6 +17,7 @@ use crate::media::{DenoiseSpec, FileLoader, FileProbe, PairLoader, PreviewLoader
 
 mod colour;
 mod fs;
+pub(crate) mod header;
 mod load;
 mod preview;
 mod probe;

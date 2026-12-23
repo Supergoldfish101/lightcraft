@@ -615,6 +615,9 @@ pub struct Session {
     pub(crate) auto_wb_memo_denoise: u64,
     /// The order of Reload from Disk runs, so an older one finishing late is dropped ([`cmd::reload`]).
     pub(crate) reload_tickets: cmd::reload::Tickets,
+    /// Browsed photos joined the library with their content still to be read ([`cmd::recheck::stale`] lists them); the
+    /// app takes this when it starts reading them.
+    pub added_unread: bool,
     /// Photos whose automatic XMP sidecar write failed (their folder offline, read-only or full), written again by
     /// [`Session::retry_unsaved_sidecars`] once their file is reachable.
     pub(crate) unsaved_sidecars: std::collections::BTreeSet<PhotoId>,
@@ -896,6 +899,7 @@ impl Session {
             auto_wb_memo_profiles: 0,
             auto_wb_memo_denoise: 0,
             reload_tickets: Default::default(),
+            added_unread: false,
             unsaved_sidecars: Default::default(),
             denoise: Default::default(),
             aidefringe: Default::default(),
@@ -1388,10 +1392,12 @@ impl Session {
                 requeue_faces |= self.faces.in_flight.contains(id);
             }
             match op {
-                Op::SetContent { id, content_hash, .. } => {
+                Op::SetContent { id, file_size, content_hash, .. } => {
                     invalidated.push((*id, true));
-                    // A change to file facts alone leaves the faces from the same bytes usable.
-                    if self.catalog.photo(*id).is_none_or(|p| p.content_hash != *content_hash) {
+                    // A change to file facts alone leaves the faces from the same bytes usable, as does the first
+                    // reading of a browsed file's content.
+                    let learnt = |p: &lightcraft_catalog::Photo| cmd::recheck::by_headers(p) && p.file_size == *file_size;
+                    if self.catalog.photo(*id).is_none_or(|p| p.content_hash != *content_hash && !learnt(p)) {
                         replaced.push(*id);
                     }
                 }

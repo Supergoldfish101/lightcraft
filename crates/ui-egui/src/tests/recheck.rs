@@ -80,6 +80,40 @@ fn opening_a_library_rechecks_stale_preview_only_raws_in_the_background() {
     assert!(app.tasks.is_empty());
 }
 
+/// Photos browsed by their files' headers get their content read once they are in the library: all of a long list,
+/// though it is read a part at a time, and also when they are added after the check at opening.
+#[test]
+fn photos_added_from_browsing_are_all_read_in_the_background() {
+    let dir = Dir(std::env::temp_dir().join(format!("lc-ui-recheck-added-{}", std::process::id())));
+    let (mut app, id) = app_with_stale_raw(&dir.0);
+    let ctx = egui::Context::default();
+    crate::recheck::tick(&mut app);
+    assert!(crate::tasks::wait(&mut app, &ctx, Duration::from_secs(10)));
+    let photo = app.session.catalog.photo(id).unwrap().clone();
+    let bytes = std::fs::read(dir.0.join("files/one.dng")).unwrap();
+    let added: Vec<PhotoId> = (0..crate::recheck::BATCH * 2 + 3)
+        .map(|n| {
+            let mut p = (*photo).clone();
+            p.id = app.session.catalog.alloc_photo_id();
+            p.file_name = format!("{n}.dng");
+            let file = dir.0.join("files").join(&p.file_name);
+            std::fs::write(&file, &bytes).unwrap();
+            p.source = lightcraft_catalog::Source::File { path: file.to_string_lossy().into_owned() };
+            (p.local, p.content_hash) = (true, None);
+            p.set_local_baseline();
+            let id = p.id;
+            app.session.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+            id
+        })
+        .collect();
+    crate::recheck::tick(&mut app);
+    assert!(app.tasks.is_empty(), "browsed photos are left alone");
+    app.run("photo.addToLibrary", json!({"ids": added.iter().map(|id| id.0).collect::<Vec<_>>()})).unwrap();
+    crate::recheck::tick(&mut app);
+    assert!(crate::tasks::wait(&mut app, &ctx, Duration::from_secs(20)));
+    assert!(added.iter().all(|id| app.session.catalog.photo(*id).unwrap().content_hash == photo.content_hash));
+}
+
 /// A failed preview upgrade leaves the old interpretation usable and explains why no recovery was announced.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]

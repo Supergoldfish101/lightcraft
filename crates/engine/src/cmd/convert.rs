@@ -887,7 +887,9 @@ pub(crate) fn reload_ops(
             .unwrap_or(&c.meta.camera);
         let wb = reload_wb_op(c, info, camera, true);
         let lens = lens_ops(c.id, c, info);
-        lookup_changed |= file_changed(c, info) || !lens.is_empty() || lookup_meta_changed(c, &metadata);
+        // (the first reading of a browsed file's content shows the same file, unless its other facts differ)
+        let same_file = super::recheck::by_headers(c) && !file_facts_changed(c, info);
+        lookup_changed |= (file_changed(c, info) && !same_file) || !lens.is_empty() || lookup_meta_changed(c, &metadata);
         clear_misses.extend(clear_lens_miss(c));
         let before = ops.len();
         ops.extend(content_op(c.id, c, info).into_iter().chain(metadata).chain(lens).chain(wb));
@@ -929,10 +931,12 @@ pub(crate) fn lookup_meta_changed(ph: &lightcraft_catalog::Photo, metadata: &[Op
 /// leaves out [`lightcraft_catalog::Photo::preview_checked`] and the wording of a preview-only reason: those follow
 /// the app version that read the file (an update rechecks ORFs and undecodable raws), not the file.
 pub(crate) fn file_changed(ph: &lightcraft_catalog::Photo, info: &crate::media::ProbeInfo) -> bool {
-    info.content_hash != ph.content_hash
-        || info.file_size != ph.file_size
-        || (info.width, info.height) != (ph.width, ph.height)
-        || info.preview_only.is_some() != ph.preview_only.is_some()
+    info.content_hash != ph.content_hash || file_facts_changed(ph, info)
+}
+
+/// [`file_changed`], leaving the content aside.
+fn file_facts_changed(ph: &lightcraft_catalog::Photo, info: &crate::media::ProbeInfo) -> bool {
+    info.file_size != ph.file_size || (info.width, info.height) != (ph.width, ph.height) || info.preview_only.is_some() != ph.preview_only.is_some()
 }
 
 /// The ops that drop the remembered lens miss ([`lightcraft_catalog::Photo::lens_checked`]) of each photo of `ids`

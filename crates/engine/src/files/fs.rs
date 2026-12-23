@@ -1,7 +1,7 @@
 use super::load::{load_vec, load_vec_pair, load_vec_reduced};
 use super::preview::{fit_box, fs_preview_loader, preview_orientation};
 use super::probe::probe_bytes;
-use super::{Arc, DenoiseSpec, FileLoader, FileProbe, Filter, PairLoader, ReducedLoader, fit};
+use super::{Arc, DenoiseSpec, FileLoader, FileProbe, Filter, PairLoader, ProbeInfo, ReducedLoader, fit};
 use crate::media::RawDecode;
 
 /// The file's first [`lightcraft_raw::PREVIEW_PREFIX`] bytes (or the whole file when it is shorter),
@@ -80,20 +80,23 @@ pub fn fs_pair_loader() -> PairLoader {
 pub fn fs_hooks() -> (FileLoader, FileProbe) {
     let loader: FileLoader =
         Arc::new(|path: &str, max_edge: usize, with: RawDecode<'_>| fs_load(path, max_edge, |bytes| load_vec(bytes, max_edge, with)));
-    let probe: FileProbe = Arc::new(|path: &str| {
-        // one open, then everything from the open file: its size and modification time are not
-        // round trips of their own (on a network share each of them is one)
-        let file = crate::read_file::open_for_read(path).map_err(|e| format!("{path}: {e}"))?;
-        let meta = file.metadata().ok();
-        let len = meta.as_ref().map_or(0, |m| usize::try_from(m.len()).unwrap_or(usize::MAX));
-        let _permit = crate::memory::work_gate().acquire(len);
-        let read = || crate::read_file::read_in_turn(file, crate::read_file::MAX_MEDIA_BYTES);
-        let bytes = crate::read_turn::unhurried(read).map_err(|e| format!("{path}: {e}"))?;
-        let mut info = probe_bytes(path, &bytes)?;
-        info.file_modified = meta.as_ref().and_then(modified_iso);
-        Ok(info)
-    });
+    let probe: FileProbe = Arc::new(fs_probe);
     (loader, probe)
+}
+
+/// Read the whole file at `path` and describe it.
+pub(super) fn fs_probe(path: &str) -> Result<ProbeInfo, String> {
+    // one open, then everything from the open file: its size and modification time are not
+    // round trips of their own (on a network share each of them is one)
+    let file = crate::read_file::open_for_read(path).map_err(|e| format!("{path}: {e}"))?;
+    let meta = file.metadata().ok();
+    let len = meta.as_ref().map_or(0, |m| usize::try_from(m.len()).unwrap_or(usize::MAX));
+    let _permit = crate::memory::work_gate().acquire(len);
+    let read = || crate::read_file::read_in_turn(file, crate::read_file::MAX_MEDIA_BYTES);
+    let bytes = crate::read_turn::unhurried(read).map_err(|e| format!("{path}: {e}"))?;
+    let mut info = probe_bytes(path, &bytes)?;
+    info.file_modified = meta.as_ref().and_then(modified_iso);
+    Ok(info)
 }
 
 /// The filesystem [`ReducedLoader`]: [`load_vec_reduced`] of the file, gated like [`fs_hooks`]' loader.
@@ -124,7 +127,7 @@ pub(super) fn read_photo(path: &str) -> Result<Vec<u8>, String> {
 /// The modification time in `meta` as ISO 8601 (see [`ProbeInfo::file_modified`]); `None` when the
 /// filesystem doesn't say or the time is before 1970. In the host's time zone, like every date the
 /// catalog stores: this is the capture date of a file that carries none of its own.
-fn modified_iso(meta: &std::fs::Metadata) -> Option<String> {
+pub(super) fn modified_iso(meta: &std::fs::Metadata) -> Option<String> {
     let t = meta.modified().ok()?;
     let secs = i64::try_from(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()).ok()?;
     Some(crate::import::local_civil(secs))
@@ -137,6 +140,7 @@ impl crate::Session {
         let (l, p) = fs_hooks();
         self.media.file_loader = Some(l);
         self.media.reduced_loader = Some(fs_reduced_loader());
+        self.media.header_probe_of = Some((super::header::fs_header_probe(), p.clone()));
         self.media.file_probe = Some(p);
         self.media.preview_loader = Some(fs_preview_loader());
         self.media.denoise.loader = Some(fs_pair_loader());

@@ -209,7 +209,13 @@ fn ext_upper(name: &str) -> String {
 /// ([`lightcraft_codecs::read_header`], which refuses truncated files but can't see damage inside
 /// compressed data that is all there: such a file imports and shows as unreadable when rendered).
 pub fn probe_bytes(name: &str, bytes: &[u8]) -> Result<ProbeInfo, String> {
-    let content_hash = Some(lightcraft_preview::hash_bytes(bytes).to_string());
+    let mut info = describe(name, bytes)?;
+    info.content_hash = Some(lightcraft_preview::hash_bytes(bytes).to_string());
+    Ok(info)
+}
+
+/// [`probe_bytes`] without the content hash: `bytes` may have only the file's headers in place.
+pub(super) fn describe(name: &str, bytes: &[u8]) -> Result<ProbeInfo, String> {
     let m = lightcraft_meta::extract(bytes);
     let (meta, captured) = meta_of(&m);
     let xmp = embedded_or_exif_xmp(bytes, &m);
@@ -236,7 +242,6 @@ pub fn probe_bytes(name: &str, bytes: &[u8]) -> Result<ProbeInfo, String> {
                     meta,
                     focal_length_35mm: m.focal_length_35mm,
                     as_shot_wb: None,
-                    content_hash,
                     xmp,
                     orientation: m.orientation,
                     stated_orientation: lightcraft_meta::exif_orientation(bytes),
@@ -275,7 +280,8 @@ pub fn probe_bytes(name: &str, bytes: &[u8]) -> Result<ProbeInfo, String> {
             meta,
             focal_length_35mm: m.focal_length_35mm,
             as_shot_wb,
-            content_hash,
+            content_hash: None,
+            header_hash: None,
             xmp,
             orientation: Some(raw.orientation),
             stated_orientation: Some(raw.orientation),
@@ -328,7 +334,8 @@ pub fn probe_bytes(name: &str, bytes: &[u8]) -> Result<ProbeInfo, String> {
         meta,
         focal_length_35mm: m.focal_length_35mm,
         as_shot_wb: None,
-        content_hash,
+        content_hash: None,
+        header_hash: None,
         embedded_lens: None,
         proraw_local_tone: false,
         camera_detail: None,

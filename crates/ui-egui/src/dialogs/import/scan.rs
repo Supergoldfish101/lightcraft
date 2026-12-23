@@ -57,7 +57,7 @@ pub(crate) struct StoppingScans {
 type ProbeMark = (u64, Option<String>, Option<String>);
 
 fn mark(p: &lightcraft_engine::media::ProbeInfo) -> ProbeMark {
-    (p.file_size, p.content_hash.clone(), p.file_modified.clone())
+    (p.file_size, p.content_hash.clone().or_else(|| p.header_hash.clone()), p.file_modified.clone())
 }
 
 /// Stop the running scan (if any) without waiting for its worker: the scan is closed at once, and its

@@ -8,6 +8,8 @@ use super::{HashMap, ListedFolders, Path, PathBuf, Photo, PhotoId, ProbeInfo, Se
 /// share can take minutes to read).
 pub struct ScanInput {
     probe: Option<crate::media::FileProbe>,
+    /// Describes a file from its headers ([`crate::media::MediaCache::header_probe`]): asked first when there is one.
+    header_probe: Option<crate::media::FileProbe>,
     skip: Option<PathBuf>,
     /// The library as it is now (photos are shared with the session, not copied): looked up for
     /// the files the scan finds ([`library_files`]) and the contents it probes
@@ -78,6 +80,58 @@ pub(super) fn library_hashes<'a>(
     by_hash
 }
 
+/// The files among `files` whose content has to be read before the review can say whether the library, or an earlier
+/// file of the review, has it: their headers ([`ProbeInfo::header_hash`]) leave it open. A file is only called a
+/// duplicate by its whole content. A library photo whose capture time was changed is not looked for here; the import
+/// reads every file it adds, and finds it then.
+fn to_compare(
+    library: &lightcraft_catalog::Catalog,
+    by_path: &HashMap<PathBuf, (PhotoId, ImportCandidate, Option<String>)>,
+    files: &[String],
+    probes: &HashMap<String, Result<ProbeInfo, String>>,
+) -> Vec<String> {
+    use std::collections::HashSet;
+    let headers: Vec<(&String, &ProbeInfo, &str)> = files
+        .iter()
+        .filter_map(|f| probes.get(f)?.as_ref().ok().map(|info| (f, info)))
+        .filter_map(|(f, info)| info.header_hash.as_deref().map(|h| (f, info, h)))
+        .collect();
+    if headers.is_empty() {
+        return Vec::new();
+    }
+    let sizes: HashSet<u64> = headers.iter().map(|(_, info, _)| info.file_size).collect();
+    let dates: HashSet<&str> = headers.iter().filter_map(|(_, info, _)| info.captured.as_deref()).collect();
+    let (mut same_size, mut same_shot, mut converted) = (HashSet::new(), HashSet::new(), HashSet::new());
+    // (browsed photos count where this review has them: a file of its own can have the content of one)
+    let here = |p: &Photo| matches!(&p.source, Source::File { path } if by_path.contains_key(Path::new(path)));
+    for p in library.photos().filter(|p| p.content_hash.is_some() && (!p.local || here(p))) {
+        let date = p.captured.as_deref().filter(|d| dates.contains(d));
+        if sizes.contains(&p.file_size) {
+            same_size.insert(p.file_size);
+            same_shot.extend(date.map(|d| (p.file_size, d)));
+        }
+        if p.imported_raw_hash().is_some() {
+            converted.extend(date);
+        }
+    }
+    let mut same_headers: HashMap<&str, usize> = HashMap::new();
+    for (_, _, hash) in &headers {
+        let n = same_headers.entry(hash).or_default();
+        *n = n.saturating_add(1);
+    }
+    headers
+        .into_iter()
+        .filter(|(f, info, hash)| {
+            let in_library = match info.captured.as_deref() {
+                Some(date) => same_shot.contains(&(info.file_size, date)) || converted.contains(date),
+                None => same_size.contains(&info.file_size),
+            };
+            in_library || by_path.contains_key(Path::new(f)) || same_headers.get(hash).is_some_and(|n| *n > 1)
+        })
+        .map(|(f, _, _)| f.clone())
+        .collect()
+}
+
 /// Progress and cancellation of a running [`scan_with`].
 #[derive(Default)]
 pub struct ScanProgress {
@@ -112,6 +166,7 @@ impl ScanInput {
         let library = std::sync::Arc::new(s.catalog.clone());
         let input = ScanInput {
             probe: s.media.file_probe.clone(),
+            header_probe: s.media.header_probe(),
             skip,
             library,
             cache: std::mem::take(&mut s.import_probes),
@@ -123,6 +178,12 @@ impl ScanInput {
     /// The library's folder, whose data folders a scan never enters ([`crate::walk::keeps_out`]).
     pub(crate) fn skip(&self) -> Option<&Path> {
         self.skip.as_deref()
+    }
+
+    /// Read every new file whole, so that each one's content hash is known.
+    pub(crate) fn read_whole(&mut self) {
+        self.header_probe = None;
+        self.cache.retain(|_, info| info.header_hash.is_none());
     }
 
     /// The library as the scan sees it (shared, for [`crate::sync`], which looks at the same one).
@@ -381,9 +442,11 @@ pub(crate) fn scan_files(mut input: ScanInput, files: Vec<String>, progress: &Sc
     let browsed: Vec<(&str, u64)> =
         files.iter().filter_map(|f| by_path.get(Path::new(f)).filter(|(_, c, _)| c.local).map(|(_, c, _)| (f.as_str(), c.file_size))).collect();
     for ((f, _), checked) in browsed.iter().zip(browsed_files_changed(&browsed, &progress.cancel)) {
+        // (a record made from the file's headers has no content to compare with the library's)
+        let no_content = input.header_probe.is_some() && by_path.get(Path::new(f)).is_some_and(|(_, _, hash)| hash.is_none());
         match checked {
-            BrowsedFile::Unchanged => {}
-            BrowsedFile::Changed => {
+            BrowsedFile::Unchanged if !no_content => {}
+            BrowsedFile::Changed | BrowsedFile::Unchanged => {
                 if let Some((id, ..)) = by_path.remove(Path::new(f)) {
                     replaced.insert(PathBuf::from(f), id);
                 }
@@ -415,11 +478,17 @@ pub(crate) fn scan_files(mut input: ScanInput, files: Vec<String>, progress: &Sc
     });
     let missing: Vec<String> = todo.iter().zip(&cached).filter(|(_, c)| c.is_none()).map(|(f, _)| f.clone()).collect();
     progress.done.store(todo.len() - missing.len(), Relaxed);
-    let mut fresh = probe_all(input.probe.as_ref(), &missing, &progress.done, &progress.cancel).into_iter();
+    let probe = input.header_probe.as_ref().or(input.probe.as_ref());
+    let mut fresh = probe_all(probe, &missing, &progress.done, &progress.cancel).into_iter();
     let probed: Vec<Result<ProbeInfo, String>> =
         cached.into_iter().map(|c| c.map(Ok).unwrap_or_else(|| fresh.next().unwrap_or_else(|| Err("not probed".into())))).collect();
-    crate::memory::release();
     let mut probes: HashMap<String, Result<ProbeInfo, String>> = todo.into_iter().zip(probed).collect();
+    let compared = to_compare(&input.library, &by_path, &files, &probes);
+    progress.total.fetch_add(compared.len(), Relaxed);
+    let whole = probe_all(input.probe.as_ref(), &compared, &progress.done, &progress.cancel);
+    // (✕ before a file was read whole: what its headers said stays)
+    probes.extend(compared.into_iter().zip(whole).filter(|(_, r)| r.is_ok() || !progress.cancel.load(Relaxed)));
+    crate::memory::release();
     // (who in the library has a content that was probed: asked once the probes are in)
     let probed_hashes = probes
         .values()
