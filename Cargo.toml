@@ -319,8 +319,9 @@ egui_demo_lib = { git = "https://github.com/storytold/egui.git", rev = "f911a070
 egui_inspection = { git = "https://github.com/storytold/egui.git", rev = "f911a070a7083bfb9b470d4aa9fd3497fc48a0ca" }
 winit = { git = "https://github.com/storytold/winit.git", rev = "60d49bec0ab21a0f085dd0f89587771d42fdeda4" }
 
-# LOCAL BUILD ONLY: the Sony corrections and the HIF decoder fix live in the sibling checkout ../craft-libs, branch
-# sony-corrections, until storytold/craft-libs#2125, #2126 and #3029 merge. Drop this section and bump the pins then.
+# GOLDFISH BUILD ONLY: the Sony corrections and the HIF decoder fix live in the sibling checkout ../craft-libs, branch
+# goldfish-build of github.com/Supergoldfish101/craft-libs, until storytold/craft-libs#2125, #2126 and #3029 merge.
+# Clone both side by side on that branch to build. Drop this section and bump the pins once they merge.
 [patch."https://github.com/storytold/craft-libs"]
 craft = { path = "../craft-libs/crates/craft" }
 craft-appkit = { path = "../craft-libs/crates/appkit" }
